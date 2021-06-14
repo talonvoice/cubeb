@@ -240,6 +240,16 @@ cubeb_resampler_speex<T, InputProcessor, OutputProcessor>
   long got = data_callback(stream, user_ptr,
                            resampled_input, nullptr, resampled_frame_count);
 
+  if (resampled_frame_count == 0) {
+      FILE *f = fopen("crash.txt", "w");
+      fprintf(f, "crashing\n");
+      fprintf(f, "resampled_frame_count=%lld\n", resampled_frame_count);
+      fprintf(f, "*input_frames_count=%lld\n", input_frames_count);
+      fprintf(f, "got=%lld\n", got);
+      fflush(f);
+      fclose(f);
+  }
+
   /* Return the number of initial input frames or part of it.
   * Since output_frames_needed == 0 in input scenario, the only
   * available number outside resampler is the initial number of frames. */
