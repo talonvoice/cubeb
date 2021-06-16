@@ -239,8 +239,9 @@ public:
 
   size_t output_for_input(uint32_t input_frames)
   {
-    return (size_t)floorf((input_frames + samples_to_frames(resampling_in_buffer.length()))
-                         / resampling_ratio);
+    size_t result = (size_t)floorf((input_frames + samples_to_frames(resampling_in_buffer.length())) / resampling_ratio);
+    printf("output_for_input(%u) -> %llu\n", input_frames, result);
+    return result;
   }
 
   /** Returns a buffer containing exactly `output_frame_count` resampled frames.

@@ -815,6 +815,7 @@ refill(cubeb_stream * stm, void * input_buffer, long input_frames_count,
     }
   }
 
+  printf("cubeb_resampler_fill(input_frames_count=%d, output_frames_needed=%d)\n", input_frames_count, output_frames_needed);
   long out_frames = cubeb_resampler_fill(stm->resampler.get(),
                                          input_buffer,
                                          &input_frames_count,
@@ -822,6 +823,7 @@ refill(cubeb_stream * stm, void * input_buffer, long input_frames_count,
                                          output_frames_needed);
   /* TODO: Report out_frames < 0 as an error via the API. */
   XASSERT(out_frames >= 0);
+  printf("cubeb_resampler_fill() -> %d\n", out_frames);
 
   float volume = 1.0;
   {
