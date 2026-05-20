@@ -5,6 +5,7 @@
  * accompanying file LICENSE for details.
  */
 
+#ifndef TARGET_OS_IPHONE
 #include "cubeb_osx_run_loop.h"
 #include "cubeb_log.h"
 #include <AudioUnit/AudioUnit.h>
@@ -32,3 +33,4 @@ cubeb_set_coreaudio_notification_runloop()
     LOG("Could not make global CoreAudio notifications use their own thread.");
   }
 }
+#endif

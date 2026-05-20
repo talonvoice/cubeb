@@ -44,6 +44,14 @@ typedef UInt32 AudioFormatFlags;
 #define AU_OUT_BUS 0
 #define AU_IN_BUS 1
 
+#if TARGET_OS_IPHONE
+typedef UInt32 AudioDeviceID;
+typedef UInt32 AudioObjectID;
+const AudioObjectID kAudioObjectUnknown = 0;
+
+#define AudioGetCurrentHostTime mach_absolute_time
+#endif
+
 const char * DISPATCH_QUEUE_LABEL = "org.mozilla.cubeb";
 const char * PRIVATE_AGGREGATE_DEVICE_NAME = "CubebAggregateDevice";
 
@@ -71,6 +79,7 @@ const char * PRIVATE_AGGREGATE_DEVICE_NAME = "CubebAggregateDevice";
 const uint32_t SAFE_MIN_LATENCY_FRAMES = 128;
 const uint32_t SAFE_MAX_LATENCY_FRAMES = 512;
 
+#if !TARGET_OS_IPHONE
 const AudioObjectPropertyAddress DEFAULT_INPUT_DEVICE_PROPERTY_ADDRESS = {
     kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
     kAudioObjectPropertyElementMaster};
@@ -94,6 +103,7 @@ const AudioObjectPropertyAddress INPUT_DATA_SOURCE_PROPERTY_ADDRESS = {
 const AudioObjectPropertyAddress OUTPUT_DATA_SOURCE_PROPERTY_ADDRESS = {
     kAudioDevicePropertyDataSource, kAudioDevicePropertyScopeOutput,
     kAudioObjectPropertyElementMaster};
+#endif
 
 typedef uint32_t device_flags_value;
 
@@ -114,13 +124,13 @@ static void
 audiounit_close_stream(cubeb_stream * stm);
 static int
 audiounit_setup_stream(cubeb_stream * stm);
+#if !TARGET_OS_IPHONE
 static vector<AudioObjectID>
 audiounit_get_devices_of_type(cubeb_device_type devtype);
 static UInt32
 audiounit_get_device_presentation_latency(AudioObjectID devid,
                                           AudioObjectPropertyScope scope);
 
-#if !TARGET_OS_IPHONE
 static AudioObjectID
 audiounit_get_default_device_id(cubeb_device_type type);
 static int
@@ -155,6 +165,7 @@ struct cubeb {
   uint32_t channels = 0;
 };
 
+#if !TARGET_OS_IPHONE
 static unique_ptr<AudioChannelLayout, decltype(&free)>
 make_sized_audio_channel_layout(size_t sz)
 {
@@ -164,12 +175,14 @@ make_sized_audio_channel_layout(size_t sz)
   assert(acl); // Assert the allocation works.
   return unique_ptr<AudioChannelLayout, decltype(&free)>(acl, free);
 }
+#endif
 
 enum class io_side {
   INPUT,
   OUTPUT,
 };
 
+#if !TARGET_OS_IPHONE
 static char const *
 to_string(io_side side)
 {
@@ -180,12 +193,14 @@ to_string(io_side side)
     return "output";
   }
 }
+#endif
 
 struct device_info {
   AudioDeviceID id = kAudioObjectUnknown;
   device_flags_value flags = DEV_UNKNOWN;
 };
 
+#if !TARGET_OS_IPHONE
 struct property_listener {
   AudioDeviceID device_id;
   const AudioObjectPropertyAddress * property_address;
@@ -199,6 +214,7 @@ struct property_listener {
   {
   }
 };
+#endif
 
 struct cubeb_stream {
   explicit cubeb_stream(cubeb * context);
@@ -274,12 +290,14 @@ struct cubeb_stream {
   /* Only accessed from callback thread */
   unique_ptr<uint8_t[]> temp_buffer;
   size_t temp_buffer_size = 0; // size in bytes.
+#if !TARGET_OS_IPHONE
   /* Listeners indicating what system events are monitored. */
   unique_ptr<property_listener> default_input_listener;
   unique_ptr<property_listener> default_output_listener;
   unique_ptr<property_listener> input_alive_listener;
   unique_ptr<property_listener> input_source_listener;
   unique_ptr<property_listener> output_source_listener;
+#endif
 };
 
 bool
@@ -393,14 +411,6 @@ is_common_sample_rate(Float64 sample_rate)
          sample_rate == 88200 || sample_rate == 96000;
 }
 
-#if TARGET_OS_IPHONE
-typedef UInt32 AudioDeviceID;
-typedef UInt32 AudioObjectID;
-
-#define AudioGetCurrentHostTime mach_absolute_time
-
-#endif
-
 uint64_t
 ConvertHostTimeToNanos(uint64_t host_time)
 {
@@ -479,12 +489,14 @@ audiounit_render_input(cubeb_stream * stm, AudioUnitRenderActionFlags * flags,
     if (r != kAudioUnitErr_CannotDoInCurrentContext) {
       return r;
     }
+#if !TARGET_OS_IPHONE
     if (stm->output_unit) {
       // kAudioUnitErr_CannotDoInCurrentContext is returned when using a BT
       // headset and the profile is changed from A2DP to HFP/HSP. The previous
       // output device is no longer valid and must be reset.
       audiounit_reinit_stream_async(stm, DEV_INPUT | DEV_OUTPUT);
     }
+#endif
     // For now state that no error occurred and feed silence, stream will be
     // resumed once reinit has completed.
     ALOGV("(%p) input: reinit pending feeding silence instead", stm);
@@ -1242,6 +1254,54 @@ audiounit_get_acceptable_latency_range(AudioValueRange * latency_range)
 }
 #endif /* !TARGET_OS_IPHONE */
 
+#if TARGET_OS_IPHONE
+static int
+audiounit_set_device_info(cubeb_stream * stm, AudioDeviceID id, io_side side)
+{
+  assert(stm);
+
+  device_info * info = nullptr;
+  if (side == io_side::INPUT) {
+    info = &stm->input_device;
+  } else if (side == io_side::OUTPUT) {
+    info = &stm->output_device;
+  } else {
+    return CUBEB_ERROR;
+  }
+
+  memset(info, 0, sizeof(device_info));
+  info->id = id;
+  info->flags = DEV_SELECTED_DEFAULT | DEV_SYSTEM_DEFAULT;
+  info->flags |= side == io_side::INPUT ? DEV_INPUT : DEV_OUTPUT;
+  return CUBEB_OK;
+}
+
+static int
+audiounit_install_device_changed_callback(cubeb_stream * /* stm */)
+{
+  return CUBEB_OK;
+}
+
+static int
+audiounit_install_system_changed_callback(cubeb_stream * /* stm */)
+{
+  return CUBEB_OK;
+}
+
+static int
+audiounit_uninstall_device_changed_callback(cubeb_stream * /* stm */)
+{
+  return CUBEB_OK;
+}
+
+static int
+audiounit_uninstall_system_changed_callback(cubeb_stream * /* stm */)
+{
+  return CUBEB_OK;
+}
+#endif
+
+#if !TARGET_OS_IPHONE
 static AudioObjectID
 audiounit_get_default_device_id(cubeb_device_type type)
 {
@@ -1263,6 +1323,7 @@ audiounit_get_default_device_id(cubeb_device_type type)
 
   return devid;
 }
+#endif
 
 int
 audiounit_get_max_channel_count(cubeb * ctx, uint32_t * max_channels)
@@ -1354,6 +1415,7 @@ audiounit_get_preferred_sample_rate(cubeb * /* ctx */, uint32_t * rate)
   return CUBEB_OK;
 }
 
+#if !TARGET_OS_IPHONE
 static cubeb_channel_layout
 audiounit_convert_channel_layout(AudioChannelLayout * layout)
 {
@@ -1445,12 +1507,15 @@ audiounit_get_current_channel_layout(AudioUnit output_unit)
 
   return audiounit_convert_channel_layout(layout.get());
 }
+#endif
 
 static int
 audiounit_create_unit(AudioUnit * unit, device_info * device);
 
+#if !TARGET_OS_IPHONE
 static OSStatus
 audiounit_remove_device_listener(cubeb * context, cubeb_device_type devtype);
+#endif
 
 static void
 audiounit_destroy(cubeb * ctx)
@@ -1472,6 +1537,7 @@ audiounit_destroy(cubeb * ctx)
            !ctx->output_collection_changed_callback &&
            !ctx->output_collection_changed_user_ptr);
 
+#if !TARGET_OS_IPHONE
     /* Unregister the callback if necessary. */
     if (ctx->input_collection_changed_callback) {
       audiounit_remove_device_listener(ctx, CUBEB_DEVICE_TYPE_INPUT);
@@ -1479,6 +1545,7 @@ audiounit_destroy(cubeb * ctx)
     if (ctx->output_collection_changed_callback) {
       audiounit_remove_device_listener(ctx, CUBEB_DEVICE_TYPE_OUTPUT);
     }
+#endif
   }
 
   dispatch_release(ctx->serial_queue);
@@ -1542,6 +1609,7 @@ audiounit_init_mixer(cubeb_stream * stm)
   assert(stm->mixer);
 }
 
+#if !TARGET_OS_IPHONE
 static int
 audiounit_set_channel_layout(AudioUnit unit, io_side side,
                              cubeb_channel_layout layout)
@@ -1591,6 +1659,7 @@ audiounit_set_channel_layout(AudioUnit unit, io_side side,
 
   return CUBEB_OK;
 }
+#endif
 
 void
 audiounit_layout_init(cubeb_stream * stm, io_side side)
@@ -1600,12 +1669,18 @@ audiounit_layout_init(cubeb_stream * stm, io_side side)
     return;
   }
 
+#if TARGET_OS_IPHONE
+  stm->context->channels = stm->output_stream_params.channels;
+  stm->context->layout = stm->output_stream_params.layout;
+#else
   stm->context->layout = audiounit_get_current_channel_layout(stm->output_unit);
 
   audiounit_set_channel_layout(stm->output_unit, io_side::OUTPUT,
                                stm->context->layout);
+#endif
 }
 
+#if !TARGET_OS_IPHONE
 static vector<AudioObjectID>
 audiounit_get_sub_devices(AudioDeviceID device_id)
 {
@@ -2049,6 +2124,7 @@ audiounit_destroy_aggregate_device(AudioObjectID plugin_id,
   *aggregate_device_id = kAudioObjectUnknown;
   return CUBEB_OK;
 }
+#endif
 
 static int
 audiounit_new_unit_instance(AudioUnit * unit, device_info * device)
@@ -2116,7 +2192,6 @@ audiounit_create_unit(AudioUnit * unit, device_info * device)
   assert(*unit == nullptr);
   assert(device);
 
-  OSStatus rv;
   int r;
 
   r = audiounit_new_unit_instance(unit, device);
@@ -2125,9 +2200,11 @@ audiounit_create_unit(AudioUnit * unit, device_info * device)
   }
   assert(*unit);
 
+#if !TARGET_OS_IPHONE
   if ((device->flags & DEV_SYSTEM_DEFAULT) && (device->flags & DEV_OUTPUT)) {
     return CUBEB_OK;
   }
+#endif
 
   if (device->flags & DEV_INPUT) {
     r = audiounit_enable_unit_scope(unit, io_side::INPUT, ENABLE);
@@ -2155,14 +2232,16 @@ audiounit_create_unit(AudioUnit * unit, device_info * device)
     assert(false);
   }
 
-  rv = AudioUnitSetProperty(*unit, kAudioOutputUnitProperty_CurrentDevice,
-                            kAudioUnitScope_Global, 0, &device->id,
-                            sizeof(AudioDeviceID));
+#if !TARGET_OS_IPHONE
+  OSStatus rv = AudioUnitSetProperty(
+      *unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+      &device->id, sizeof(AudioDeviceID));
   if (rv != noErr) {
     LOG("AudioUnitSetProperty/kAudioOutputUnitProperty_CurrentDevice rv=%d",
         rv);
     return CUBEB_ERROR;
   }
+#endif
 
   return CUBEB_OK;
 }
@@ -2191,6 +2270,11 @@ audiounit_clamp_latency(cubeb_stream * stm, uint32_t latency_frames)
     return max(min<uint32_t>(latency_frames, SAFE_MAX_LATENCY_FRAMES),
                SAFE_MIN_LATENCY_FRAMES);
   }
+
+#if TARGET_OS_IPHONE
+  return max(min<uint32_t>(latency_frames, SAFE_MAX_LATENCY_FRAMES),
+             SAFE_MIN_LATENCY_FRAMES);
+#else
   assert(stm->output_unit);
 
   // If more than one stream operates in parallel
@@ -2245,8 +2329,17 @@ audiounit_clamp_latency(cubeb_stream * stm, uint32_t latency_frames)
 
   return max(min<uint32_t>(latency_frames, upper_latency_limit),
              SAFE_MIN_LATENCY_FRAMES);
+#endif
 }
 
+#if TARGET_OS_IPHONE
+static int
+audiounit_set_buffer_size(cubeb_stream * /* stm */,
+                          uint32_t /* new_size_frames */, io_side /* side */)
+{
+  return CUBEB_OK;
+}
+#else
 /*
  * Change buffer size is prone to deadlock thus we change it
  * following the steps:
@@ -2390,6 +2483,7 @@ audiounit_set_buffer_size(cubeb_stream * stm, uint32_t new_size_frames,
       new_size_frames);
   return CUBEB_OK;
 }
+#endif
 
 static int
 audiounit_configure_input(cubeb_stream * stm)
@@ -2605,6 +2699,7 @@ audiounit_setup_stream(cubeb_stream * stm)
   device_info in_dev_info = stm->input_device;
   device_info out_dev_info = stm->output_device;
 
+#if !TARGET_OS_IPHONE
   if (has_input(stm) && has_output(stm) &&
       stm->input_device.id != stm->output_device.id) {
     r = audiounit_create_aggregate_device(stm);
@@ -2622,6 +2717,7 @@ audiounit_setup_stream(cubeb_stream * stm)
       out_dev_info.flags = DEV_OUTPUT;
     }
   }
+#endif
 
   if (has_input(stm)) {
     r = audiounit_create_unit(&stm->input_unit, &in_dev_info);
@@ -2763,8 +2859,12 @@ audiounit_setup_stream(cubeb_stream * stm)
       return CUBEB_ERROR;
     }
 
+#if TARGET_OS_IPHONE
+    stm->current_latency_frames = 0;
+#else
     stm->current_latency_frames = audiounit_get_device_presentation_latency(
         stm->output_device.id, kAudioDevicePropertyScopeOutput);
+#endif
 
     Float64 unit_s;
     UInt32 size = sizeof(unit_s);
@@ -2835,8 +2935,14 @@ audiounit_stream_init(cubeb * context, cubeb_stream ** stream,
   }
   if (input_stream_params) {
     stm->input_stream_params = *input_stream_params;
+#if TARGET_OS_IPHONE
+    AudioDeviceID input_device_id = kAudioObjectUnknown;
+#else
+    AudioDeviceID input_device_id =
+        reinterpret_cast<uintptr_t>(input_device);
+#endif
     r = audiounit_set_device_info(
-        stm.get(), reinterpret_cast<uintptr_t>(input_device), io_side::INPUT);
+        stm.get(), input_device_id, io_side::INPUT);
     if (r != CUBEB_OK) {
       LOG("(%p) Fail to set device info for input.", stm.get());
       return r;
@@ -2844,8 +2950,14 @@ audiounit_stream_init(cubeb * context, cubeb_stream ** stream,
   }
   if (output_stream_params) {
     stm->output_stream_params = *output_stream_params;
+#if TARGET_OS_IPHONE
+    AudioDeviceID output_device_id = kAudioObjectUnknown;
+#else
+    AudioDeviceID output_device_id =
+        reinterpret_cast<uintptr_t>(output_device);
+#endif
     r = audiounit_set_device_info(
-        stm.get(), reinterpret_cast<uintptr_t>(output_device), io_side::OUTPUT);
+        stm.get(), output_device_id, io_side::OUTPUT);
     if (r != CUBEB_OK) {
       LOG("(%p) Fail to set device info for output.", stm.get());
       return r;
@@ -2898,11 +3010,13 @@ audiounit_close_stream(cubeb_stream * stm)
   stm->resampler.reset();
   stm->mixer.reset();
 
+#if !TARGET_OS_IPHONE
   if (stm->aggregate_device_id != kAudioObjectUnknown) {
     audiounit_destroy_aggregate_device(stm->plugin_id,
                                        &stm->aggregate_device_id);
     stm->aggregate_device_id = kAudioObjectUnknown;
   }
+#endif
 }
 
 static void
@@ -3046,6 +3160,7 @@ audiounit_stream_get_latency(cubeb_stream * stm, uint32_t * latency)
 #endif
 }
 
+#if !TARGET_OS_IPHONE
 static int
 audiounit_stream_get_volume(cubeb_stream * stm, float * volume)
 {
@@ -3058,10 +3173,14 @@ audiounit_stream_get_volume(cubeb_stream * stm, float * volume)
   }
   return CUBEB_OK;
 }
+#endif
 
 static int
 audiounit_stream_set_volume(cubeb_stream * stm, float volume)
 {
+#if TARGET_OS_IPHONE
+  return CUBEB_ERROR_NOT_SUPPORTED;
+#else
   assert(stm->output_unit);
   OSStatus r;
   r = AudioUnitSetParameter(stm->output_unit, kHALOutputParam_Volume,
@@ -3072,8 +3191,10 @@ audiounit_stream_set_volume(cubeb_stream * stm, float volume)
     return CUBEB_ERROR;
   }
   return CUBEB_OK;
+#endif
 }
 
+#if !TARGET_OS_IPHONE
 unique_ptr<char[]>
 convert_uint32_into_string(UInt32 data)
 {
@@ -3137,6 +3258,7 @@ audiounit_get_default_device_name(cubeb_stream * stm,
   }
   return CUBEB_OK;
 }
+#endif
 
 int
 audiounit_stream_get_current_device(cubeb_stream * stm,
@@ -3190,6 +3312,38 @@ audiounit_stream_register_device_changed_callback(
   return CUBEB_OK;
 }
 
+#if TARGET_OS_IPHONE
+static int
+audiounit_enumerate_devices(cubeb * /* context */,
+                            cubeb_device_type /* type */,
+                            cubeb_device_collection * collection)
+{
+  collection->count = 0;
+  collection->device = nullptr;
+  return CUBEB_OK;
+}
+
+static int
+audiounit_device_collection_destroy(cubeb * /* context */,
+                                    cubeb_device_collection * collection)
+{
+  collection->count = 0;
+  collection->device = nullptr;
+  return CUBEB_OK;
+}
+
+int
+audiounit_register_device_collection_changed(
+    cubeb * /* context */, cubeb_device_type devtype,
+    cubeb_device_collection_changed_callback collection_changed_callback,
+    void * /* user_ptr */)
+{
+  if (devtype == CUBEB_DEVICE_TYPE_UNKNOWN) {
+    return CUBEB_ERROR_INVALID_PARAMETER;
+  }
+  return collection_changed_callback ? CUBEB_ERROR_NOT_SUPPORTED : CUBEB_OK;
+}
+#else
 static char *
 audiounit_strref_to_cstr_utf8(CFStringRef strref)
 {
@@ -3685,6 +3839,7 @@ audiounit_register_device_collection_changed(
   }
   return (ret == noErr) ? CUBEB_OK : CUBEB_ERROR;
 }
+#endif
 
 cubeb_ops const audiounit_ops = {
     /*.init =*/audiounit_init,
