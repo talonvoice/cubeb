@@ -30,6 +30,7 @@
 #include "cubeb_ring_array.h"
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <set>
 #include <string>
 #include <sys/time.h>
@@ -2502,6 +2503,7 @@ audiounit_configure_input(cubeb_stream * stm)
   /* Get input device sample rate. */
   AudioStreamBasicDescription input_hw_desc;
   size = sizeof(AudioStreamBasicDescription);
+  memset(&input_hw_desc, 0, size);
   r = AudioUnitGetProperty(stm->input_unit, kAudioUnitProperty_StreamFormat,
                            kAudioUnitScope_Input, AU_IN_BUS, &input_hw_desc,
                            &size);
@@ -2510,6 +2512,9 @@ audiounit_configure_input(cubeb_stream * stm)
     return CUBEB_ERROR;
   }
   stm->input_hw_rate = input_hw_desc.mSampleRate;
+  if (!std::isfinite(stm->input_hw_rate) || stm->input_hw_rate <= 0) {
+    stm->input_hw_rate = stm->input_stream_params.rate;
+  }
   LOG("(%p) Input device sampling rate: %.2f", stm, stm->input_hw_rate);
 
   /* Set format description according to the input params. */

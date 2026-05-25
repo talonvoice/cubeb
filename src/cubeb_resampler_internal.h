@@ -542,6 +542,13 @@ cubeb_resampler_create_internal(cubeb_stream * stream,
   assert((input_params || output_params) &&
          "need at least one valid parameter pointer.");
 
+  if (target_rate == 0 || (input_params && (input_params->rate == 0 ||
+                                            input_params->channels == 0)) ||
+      (output_params && (output_params->rate == 0 ||
+                         output_params->channels == 0))) {
+    return NULL;
+  }
+
   /* All the streams we have have a sample rate that matches the target
      sample rate, use a no-op resampler, that simply forwards the buffers to
      the callback. */
